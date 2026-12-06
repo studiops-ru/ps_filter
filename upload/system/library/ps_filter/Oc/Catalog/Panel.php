@@ -183,6 +183,8 @@ class Panel extends Base
      * Без JS метки нет — панель на месте и работает ссылками. Скрипт не запустился (ошибка, отложенная загрузка
      * оптимизатором) — psf-ready ставится по load, панель возвращается в колонку, как было до 0.7.8.
      * Выводится перед панелью, а не в шаблоне: переопределения panel.twig в темах получают это без правок.
+     * Правило CSS уходит в <head> (Events::headerAfter): <style> внутри body не проходит валидатор W3C. Если тема
+     * выводит панель уже после шапки, правило остается перед панелью, как раньше.
      *
      * @return string
      */
@@ -191,8 +193,14 @@ class Panel extends Base
         if ($breakpoint <= 0) {
             return ''; // шторка выключена — панель остается там, где ее вывела тема
         }
+        $style = '<style>@media (max-width:' . ($breakpoint - 1) . 'px){html.psf-js:not(.psf-ready) [data-psf]{display:none}}</style>';
+        $runtime = $this->kernel()->runtime();
+        if (!$runtime->headerDone) {
+            $runtime->earlyStyle = $style;
+            $style = '';
+        }
         return '<script>(function(c){c.add("psf-js");window.addEventListener("load",function(){setTimeout(function(){c.add("psf-ready")},0)})})(document.documentElement.classList)</script>'
-            . '<style>@media (max-width:' . ($breakpoint - 1) . 'px){html.psf-js:not(.psf-ready) [data-psf]{display:none}}</style>';
+            . $style;
     }
 
     /**
@@ -260,7 +268,9 @@ class Panel extends Base
                 $out[] = sprintf('job %d: %s, %d/%d', $job['job_id'], $job['status'], $job['done'], $job['total']);
                 break;
             case 'pages':
-                // Число товаров посадочных и автостраницы SEO-шаблонов (без полной переиндексации).
+                // Число товаров посадочных и автостраницы SEO-шаблонов (без полной переиндексации); перед ними —
+                // слаги языков для значений, появившихся после переиндексации.
+                $kernel->facets()->fillLanguageSlugs();
                 $kernel->autoPages()->runAll();
                 $out[] = 'pages: ok';
                 break;

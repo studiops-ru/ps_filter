@@ -148,7 +148,8 @@ class Resolver
                     $list[] = $v['name'];
                 }
             }
-            $facets[$facet['code']] = implode(', ', $list);
+            // Заполнители шаблонов пишутся общими кодами фасетов, одинаковыми для всех языков.
+            $facets[isset($facet['base_code']) ? $facet['base_code'] : $facet['code']] = implode(', ', $list);
             $values = array_merge($values, $list);
             if ($facet['source'] === 'manufacturer' && $list) {
                 $brand = implode(', ', $list);

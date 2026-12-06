@@ -96,6 +96,8 @@ class Job
 
                     case 'values':
                         $this->recountValues();
+                        // Свои адреса фильтра для языков — до посадочных: их адреса строятся из слагов.
+                        $this->k->facets()->fillLanguageSlugs();
                         // Определения и статистика разделов изменились — посадочным нужны свежие.
                         $this->k->cache()->flush();
                         $job = $this->update($job, ['stage' => 'pages|']);

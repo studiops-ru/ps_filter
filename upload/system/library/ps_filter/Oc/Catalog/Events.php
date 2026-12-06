@@ -514,6 +514,8 @@ class Events extends Base
         if ($state->isEmpty()) {
             return null;
         }
+        // Адреса этого выбора на всех включенных языках (код языка => адрес со своими кодами и слагами языка).
+        $data['psf_alternates'] = $this->alternates();
 
         $seo = $this->seoDecision();
         $data['psf_seo_text'] = '';
@@ -640,6 +642,9 @@ class Events extends Base
         }
         $data['links'] = $links;
         $data['robots'] = $seo['robots'];
+        // hreflang для выбора фильтра: адреса на всех языках (свои коды и слаги языка). Тема выводит сама —
+        // {{ psf_alternates }}; не выводит — модуль добавит ссылки в <head> (headerAfter), только индексируемым.
+        $data['psf_alternates'] = $this->alternates();
         if ($seo['title']) {
             $data['title'] = $seo['title'];
         }
@@ -661,7 +666,21 @@ class Events extends Base
      */
     public function headerAfter(&$route, &$data, &$output)
     {
+        $runtime = $this->kernel()->runtime();
+        $runtime->headerDone = true;
+        if ($runtime->earlyStyle !== '') {
+            // Правило панели (Panel::early) — в <head>: панель на странице выведена раньше шапки.
+            $output = preg_replace('~</head>~i', $runtime->earlyStyle . "\n</head>", $output, 1);
+            $runtime->earlyStyle = '';
+        }
         $seo = $this->seoDecision();
+        if ($seo && $seo['indexable'] && ($alt = $this->alternates()) && stripos($output, 'hreflang=') === false) {
+            $links = '';
+            foreach ($alt as $code => $href) {
+                $links .= '<link rel="alternate" hreflang="' . htmlspecialchars($code, ENT_QUOTES, 'UTF-8') . '" href="' . htmlspecialchars($href, ENT_QUOTES, 'UTF-8') . '"/>' . "\n";
+            }
+            $output = preg_replace('~</head>~i', $links . '</head>', $output, 1);
+        }
         if (!$seo || !$seo['robots'] || stripos($output, 'name="robots"') !== false) {
             return null;
         }
@@ -669,6 +688,39 @@ class Events extends Base
         // По ссылке, без ответа: в OC3 ответ остановил бы остальные обработчики шапки.
         $output = preg_replace('~</head>~i', $meta . "\n</head>", $output, 1);
         return null;
+    }
+
+    /**
+     * Адреса текущего выбора фильтра на всех включенных языках (код языка => адрес), один раз на запрос.
+     * Без выбора или с одним языком — пусто.
+     *
+     * @return array
+     */
+    private function alternates()
+    {
+        $runtime = $this->kernel()->runtime();
+        if ($runtime->alternates === null) {
+            $alt = [];
+            if ($runtime->context && $runtime->state && !$runtime->state->isEmpty()) {
+                $kernel = $this->kernel();
+                $state = $runtime->state;
+                $result = $runtime->result;
+                // Язык — в hreflang, только если на нем этот выбор индексируется: своя посадочная или SEO-шаблон языка
+                // (как решает Seo\Resolver для текущей страницы); иначе ссылка вела бы на закрытую от индекса страницу.
+                $alt = $kernel->storefront()->alternates($runtime->context, $state, function (Context $other) use ($kernel, $state, $result) {
+                    $total = $result ? (int)$result->total : 0;
+                    $map = $kernel->pages()->scopeMap($other->storeId, $other->languageId,
+                        $other->type === Context::MANUFACTURER ? \PsFilter\Seo\PageRepository::SCOPE_MANUFACTURER : \PsFilter\Seo\PageRepository::SCOPE_CATEGORY, $other->id);
+                    if (isset($map[$state->hash()]) && $map[$state->hash()]['keyword'] !== '') {
+                        return $total >= max(1, (int)$kernel->settings()->get('seo_min_products', 1));
+                    }
+                    $defs = $kernel->facets()->snapshot($other->languageId)['facets'];
+                    return (bool)$kernel->templates()->match($other, $state, $defs, $total, $result ? (int)$result->totalBase : null);
+                });
+            }
+            $runtime->alternates = count($alt) > 1 ? $alt : [];
+        }
+        return $runtime->alternates;
     }
 
     /** controller/common/{header,footer,column_*,content_*}/before — пустая обвязка в AJAX-ответе. */

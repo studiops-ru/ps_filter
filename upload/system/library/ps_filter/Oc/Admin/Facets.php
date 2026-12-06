@@ -93,7 +93,8 @@ class Facets extends Base
 
         $descriptions = [];
         foreach ($this->db->query("SELECT * FROM `" . $kernel->table('facet_description') . "` WHERE facet_id = " . $id)->rows as $d) {
-            $descriptions[(int)$d['language_id']] = ['name' => $d['name'], 'hint' => $d['hint'], 'prefix' => $d['prefix'], 'suffix' => $d['suffix']];
+            $descriptions[(int)$d['language_id']] = ['name' => $d['name'], 'hint' => $d['hint'], 'prefix' => $d['prefix'], 'suffix' => $d['suffix'],
+                'slug' => isset($d['slug']) ? $d['slug'] : ''];
         }
         $settings = json_decode($row['settings'], true);
         $kind = (int)$row['kind'];
@@ -143,6 +144,7 @@ class Facets extends Base
         $data['widgets_json'] = json_encode($kind === 1 ? self::WIDGETS_RANGE : self::WIDGETS_LIST);
         $data['placeholder'] = $this->model_tool_image->resize('no_image.png', 40, 40);
         $data['config_language_id'] = $lang;
+        $data['default_language_id'] = $kernel->defaultLanguageId();
         $data['source_name'] = $this->language->get('source_' . $row['source']);
         $data['is_custom'] = $row['source'] === 'custom';
         $data['has_values'] = $kind !== 1 && !in_array($row['source'], ['stock', 'price'], true);
@@ -230,6 +232,7 @@ class Facets extends Base
     public function saveFacet() {
         $this->guard(function ($kernel, $in, $row) {
             $code = $this->checkCode($kernel, $in, $row);
+            $langCodes = $this->checkLangCodes($kernel, $in, $row, $code);
             $old = $this->settingsOf($row);
             $s = isset($in['settings']) && is_array($in['settings']) ? $in['settings'] : [];
             $settings = $old;
@@ -290,7 +293,8 @@ class Facets extends Base
                     . ", hint = '" . $this->db->escape(mb_substr(trim(isset($d['hint']) ? (string)$d['hint'] : ''), 0, 255, 'UTF-8')) . "'"
                     . ", prefix = '" . $this->db->escape(mb_substr(trim(isset($d['prefix']) ? (string)$d['prefix'] : ''), 0, 32, 'UTF-8')) . "'"
                     . ", suffix = '" . $this->db->escape(mb_substr(trim(isset($d['suffix']) ? (string)$d['suffix'] : ''), 0, 32, 'UTF-8')) . "'"
-                    . " ON DUPLICATE KEY UPDATE name = VALUES(name), hint = VALUES(hint), prefix = VALUES(prefix), suffix = VALUES(suffix)");
+                    . ", slug = '" . $this->db->escape(isset($langCodes[(int)$lang]) ? $langCodes[(int)$lang] : '') . "'"
+                    . " ON DUPLICATE KEY UPDATE name = VALUES(name), hint = VALUES(hint), prefix = VALUES(prefix), suffix = VALUES(suffix), slug = VALUES(slug)");
             }
             $this->changed($kernel);
             if ($stockChanged) {
@@ -333,7 +337,8 @@ class Facets extends Base
         }
         $from = " FROM " . $V . " v LEFT JOIN " . $VD . " vd ON vd.value_id = v.value_id AND vd.language_id = " . $lang . " WHERE " . implode(' AND ', $where);
         $total = (int)$this->db->query("SELECT COUNT(*) AS c" . $from)->row['c'];
-        $rows = $this->db->query("SELECT v.*, COALESCE(vd.name, v.slug) AS name,
+        $own = $lang !== (int)$kernel->defaultLanguageId(); // не основной язык — слаг значения свой, языка
+        $rows = $this->db->query("SELECT v.*, COALESCE(vd.name, v.slug) AS name, COALESCE(vd.slug, '') AS lang_slug,
                 (SELECT COALESCE(ad.name, a.slug) FROM " . $V . " a LEFT JOIN " . $VD . " ad ON ad.value_id = a.value_id AND ad.language_id = " . $lang . " WHERE a.value_id = v.alias_of) AS alias_name
             " . $from . " ORDER BY v.alias_of > 0, v.pinned DESC, v.sort_order, name LIMIT " . (($page - 1) * self::VALUES_PER_PAGE) . ", " . self::VALUES_PER_PAGE)->rows;
 
@@ -343,7 +348,7 @@ class Facets extends Base
             $out[] = [
                 'value_id'      => (int)$r['value_id'],
                 'name'          => $r['name'],
-                'slug'          => $r['slug'],
+                'slug'          => $own && $r['lang_slug'] !== '' ? $r['lang_slug'] : $r['slug'],
                 'color'         => $r['color'],
                 'image'         => $r['image'],
                 'thumb'         => $r['image'] && is_file(DIR_IMAGE . $r['image']) ? $this->model_tool_image->resize($r['image'], 40, 40) : '',
@@ -364,6 +369,9 @@ class Facets extends Base
             $id = (int)$row['facet_id'];
             $lang = (int)$this->config->get('config_language_id');
             $V = '`' . $kernel->table('value') . '`';
+            $VD = '`' . $kernel->table('value_description') . '`';
+            // Язык админки не основной — правится слаг значения этого языка, общий остается (как и названия).
+            $own = $lang !== (int)$kernel->defaultLanguageId();
             $errors = [];
             $slugChanged = false;
             foreach (isset($in['values']) && is_array($in['values']) ? $in['values'] : [] as $v) {
@@ -372,16 +380,36 @@ class Facets extends Base
                 if (!$cur) {
                     continue;
                 }
-                $slug = strtolower(trim(isset($v['slug']) ? (string)$v['slug'] : $cur['slug']));
+                $langRow = $own ? $this->db->query("SELECT slug FROM " . $VD . " WHERE value_id = " . $vid . " AND language_id = " . $lang)->row : [];
+                $langSlug = isset($langRow['slug']) ? (string)$langRow['slug'] : '';
+                $shown = $own && $langSlug !== '' ? $langSlug : $cur['slug'];
+                $slug = strtolower(trim(isset($v['slug']) ? (string)$v['slug'] : $shown));
                 if (!preg_match('/^[a-z0-9][a-z0-9-]{0,99}$/', $slug)) {
                     $errors[$vid] = $this->language->get('error_value_slug');
                     continue;
                 }
-                if ($slug !== $cur['slug'] && $this->db->query("SELECT 1 FROM " . $V . " WHERE facet_id = " . $id . " AND slug = '" . $this->db->escape($slug) . "'")->num_rows) {
+                if ($slug !== $shown && ($this->db->query("SELECT 1 FROM " . $V . " WHERE facet_id = " . $id . " AND slug = '" . $this->db->escape($slug) . "' AND value_id <> " . $vid)->num_rows
+                    || ($own && $this->db->query("SELECT 1 FROM " . $VD . " vd JOIN " . $V . " v ON v.value_id = vd.value_id WHERE v.facet_id = " . $id
+                        . " AND vd.language_id = " . $lang . " AND vd.slug = '" . $this->db->escape($slug) . "' AND vd.value_id <> " . $vid)->num_rows))) {
                     $errors[$vid] = $this->language->get('error_value_slug_exists');
                     continue;
                 }
-                $slugChanged = $slugChanged || $slug !== $cur['slug'];
+                $slugChanged = $slugChanged || $slug !== $shown;
+                if ($own) {
+                    // Слаг языка: свой, если отличается от общего; общий — значит «как в общем адресе» (записан явно,
+                    // чтобы автозаполнение его не переписало). Без изменения — не трогаем.
+                    if ($slug !== $shown) {
+                        if ($langRow) {
+                            $this->db->query("UPDATE " . $VD . " SET slug = '" . $this->db->escape($slug) . "' WHERE value_id = " . $vid . " AND language_id = " . $lang);
+                        } else {
+                            // Строки языка еще нет — название с основного языка, чтобы не подменить его слагом.
+                            $this->db->query("INSERT INTO " . $VD . " (value_id, language_id, name, slug) SELECT " . $vid . ", " . $lang . ", COALESCE((SELECT d.name FROM " . $VD
+                                . " d WHERE d.value_id = " . $vid . " AND d.language_id = " . (int)$kernel->defaultLanguageId() . "), '" . $this->db->escape((string)$cur['slug']) . "'), '"
+                                . $this->db->escape($slug) . "'");
+                        }
+                    }
+                    $slug = $cur['slug'];
+                }
                 $color = isset($v['color']) ? strtolower(trim((string)$v['color'])) : '';
                 if ($color !== '' && !preg_match('/^#[0-9a-f]{3}([0-9a-f]{3})?$/', $color)) {
                     $color = $cur['color'];
@@ -619,6 +647,34 @@ class Facets extends Base
         $this->json($json);
     }
 
+    /**
+     * Свои коды фасета в адресе для языков (description[lang].slug): пусто — общий код (на языках, кроме основного,
+     * заполнится из названия); латиница, цифры, дефис; на языке не занят другим фасетом — ни своим кодом, ни общим.
+     * У основного языка своего кода нет — адрес на нем строится общим кодом.
+     *
+     * @return array language_id => код
+     */
+    private function checkLangCodes($kernel, array $in, array $row, $code) {
+        $default = $kernel->defaultLanguageId();
+        $out = [];
+        foreach (isset($in['description']) && is_array($in['description']) ? $in['description'] : [] as $lang => $d) {
+            $slug = strtolower(trim(is_array($d) && isset($d['slug']) ? (string)$d['slug'] : ''));
+            if ((int)$lang === (int)$default || $slug === '') {
+                continue;
+            }
+            if (!preg_match('/^[a-z0-9][a-z0-9-]{0,63}$/', $slug)) {
+                throw new \DomainException($this->language->get('error_code'));
+            }
+            $e = $this->db->escape($slug);
+            if ($slug !== $code && ($this->db->query("SELECT 1 FROM `" . $kernel->table('facet') . "` WHERE code = '" . $e . "' AND facet_id <> " . (int)$row['facet_id'])->num_rows
+                || $this->db->query("SELECT 1 FROM `" . $kernel->table('facet_description') . "` WHERE slug = '" . $e . "' AND language_id = " . (int)$lang . " AND facet_id <> " . (int)$row['facet_id'])->num_rows)) {
+                throw new \DomainException($this->language->get('error_code_exists'));
+            }
+            $out[(int)$lang] = $slug;
+        }
+        return $out;
+    }
+
     /** @return string проверенный код фасета */
     private function checkCode($kernel, array $in, array $row) {
         $code = strtolower(trim(isset($in['code']) ? (string)$in['code'] : $row['code']));
@@ -667,6 +723,8 @@ class Facets extends Base
 
     /** Определения, тексты шаблонов и счетчики зависят от фасетов — сбросить все. */
     private function changed($kernel) {
+        // Пустые слаги языков после правки названий — заполнить (заданные вручную не меняются).
+        $kernel->facets()->fillLanguageSlugs();
         $kernel->facets()->invalidate();
         $kernel->templates()->invalidate();
         $kernel->cache()->flush();

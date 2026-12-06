@@ -299,12 +299,13 @@ class Pages extends Base
                     $slugs = [];
                     foreach ((array)$sel['ids'] as $vid) {
                         if (isset($defs[$fid]['values'][(int)$vid])) {
-                            $slugs[] = $defs[$fid]['values'][(int)$vid]['slug'];
+                            $slugs[] = $defs[$fid]['values'][(int)$vid]['base_slug'];
                         }
                     }
-                    $state[$defs[$fid]['code']] = $slugs;
+                    // В файле — общие коды и слаги: переносятся между магазинами и языками.
+                    $state[$defs[$fid]['base_code']] = $slugs;
                 } else {
-                    $state[$defs[$fid]['code']] = ['min' => isset($sel['min']) ? $sel['min'] : null, 'max' => isset($sel['max']) ? $sel['max'] : null];
+                    $state[$defs[$fid]['base_code']] = ['min' => isset($sel['min']) ? $sel['min'] : null, 'max' => isset($sel['max']) ? $sel['max'] : null];
                 }
             }
             $description = [];
@@ -368,7 +369,7 @@ class Pages extends Base
                 $sel = [];
                 $missing = [];
                 foreach (isset($p['state']) && is_array($p['state']) ? $p['state'] : [] as $code => $v) {
-                    $fid = isset($snapshot['codes'][$code]) ? $snapshot['codes'][$code] : 0;
+                    $fid = isset($snapshot['codes'][$code]) ? $snapshot['codes'][$code] : (isset($snapshot['old_codes'][$code]) ? $snapshot['old_codes'][$code] : 0);
                     if (!$fid) {
                         $missing[] = $code;
                         continue;
@@ -381,6 +382,8 @@ class Pages extends Base
                     foreach ((array)$v as $slug) {
                         if (isset($defs[$fid]['slugs'][$slug])) {
                             $ids[] = $defs[$fid]['slugs'][$slug];
+                        } elseif (isset($defs[$fid]['old_slugs'][$slug])) {
+                            $ids[] = $defs[$fid]['old_slugs'][$slug];
                         } else {
                             $missing[] = $code . '=' . $slug;
                         }

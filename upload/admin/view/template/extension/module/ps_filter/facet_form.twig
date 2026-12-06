@@ -194,7 +194,7 @@
     merge: '{{ url_merge|e('js') }}', unmerge: '{{ url_unmerge|e('js') }}', addValue: '{{ url_add_value|e('js') }}',
     deleteValue: '{{ url_delete_value|e('js') }}', saveCategories: '{{ url_save_categories|e('js') }}', cat: '{{ url_category_ac|e('js') }}' };
   var T = { name: '{{ entry_name|e('js') }}', hint: '{{ entry_hint|e('js') }}', prefix: '{{ entry_prefix|e('js') }}', suffix: '{{ entry_suffix|e('js') }}',
-    affix: '{{ help_affix|e('js') }}', alias: '{{ text_alias_of|e('js') }}', unmerge: '{{ button_unmerge|e('js') }}', del: '{{ button_delete|e('js') }}',
+    affix: '{{ help_affix|e('js') }}', langCode: '{{ entry_lang_code|e('js') }}', langCodeHelp: '{{ help_lang_code|e('js') }}', alias: '{{ text_alias_of|e('js') }}', unmerge: '{{ button_unmerge|e('js') }}', del: '{{ button_delete|e('js') }}',
     inherit: '{{ text_inherit|e('js') }}', show: '{{ text_show|e('js') }}', hide: '{{ text_hide|e('js') }}', yes: '{{ text_yes|e('js') }}', no: '{{ text_no|e('js') }}',
     confirmCode: '{{ text_confirm_code|e('js') }}', confirmSlug: '{{ text_confirm_slug|e('js') }}', confirmDelete: '{{ text_confirm_delete_value|e('js') }}',
     confirmMerge: '{{ text_confirm_merge|e('js') }}', unsaved: '{{ text_unsaved|e('js') }}', reindex: '{{ text_reindex_needed|e('js') }}' };
@@ -221,7 +221,8 @@
       return '<div class="form-group"><label class="col-sm-3 control-label" for="' + id + '">' + esc(label) + '</label><div class="col-sm-9">'
         + '<input type="text" id="' + id + '" class="form-control" value="' + esc(d[key] || '') + '">' + (help ? '<p class="help-block">' + esc(help) + '</p>' : '') + '</div></div>';
     }
-    pane.innerHTML = field('name', T.name) + field('hint', T.hint) + field('prefix', T.prefix) + field('suffix', T.suffix, T.affix);
+    pane.innerHTML = field('name', T.name) + field('hint', T.hint) + field('prefix', T.prefix) + field('suffix', T.suffix, T.affix)
+      + (l.language_id === {{ default_language_id|default(0) }} ? '' : field('slug', T.langCode, T.langCodeHelp));
     $('psf-lang-panes').appendChild(pane);
   });
   $('psf-code').value = facet.code;
@@ -257,7 +258,7 @@
     var description = {};
     languages.forEach(function (l) {
       description[l.language_id] = {};
-      ['name', 'hint', 'prefix', 'suffix'].forEach(function (k) { description[l.language_id][k] = $('psf-' + k + '-' + l.language_id).value; });
+      ['name', 'hint', 'prefix', 'suffix', 'slug'].forEach(function (k) { var f = $('psf-' + k + '-' + l.language_id); if (f) { description[l.language_id][k] = f.value; } });
     });
     return {
       facet_id: facet.facet_id, code: $('psf-code').value.trim(), widget: $('psf-widget').value, sort_order: $('psf-sort').value,

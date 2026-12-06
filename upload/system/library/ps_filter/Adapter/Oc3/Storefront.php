@@ -212,17 +212,74 @@ class Storefront
     public function builder()
     {
         if ($this->builder === null) {
-            $config = $this->r->get('config');
             $url = $this->r->get('url');
-            $pages = $this->k->pages();
-            $this->builder = new Builder($this->codec(), function ($route, $args) use ($url) {
+            $this->builder = $this->makeBuilder($this->codec(), function ($route, $args) use ($url) {
                 return $url->link($route, $args);
-            }, array_replace([
+            });
+        }
+        return $this->builder;
+    }
+
+    /**
+     * Адреса текущего выбора на всех включенных языках (для hreflang в теме: {{ psf_alternates }}):
+     * код языка (oc_language.code) => адрес со своими кодами фасетов и слагами значений этого языка и его посадочными.
+     * Ссылку раздела строит штатный url->link с языком, подставленным на время построения.
+     *
+     * @param Context       $ctx
+     * @param State         $state
+     * @param callable|null $indexable function(Context $other): bool — брать ли язык (контекст с его languageId);
+     *                                 текущий язык берется всегда
+     * @return array
+     */
+    public function alternates(Context $ctx, State $state, ?callable $indexable = null)
+    {
+        $config = $this->r->get('config');
+        $url = $this->r->get('url');
+        $current = (int)$config->get('config_language_id');
+        $out = [];
+        foreach ($this->r->get('db')->query("SELECT language_id, code FROM `" . DB_PREFIX . "language` WHERE status = 1 ORDER BY sort_order, language_id")->rows as $l) {
+            $lang = (int)$l['language_id'];
+            if ($lang === $current) {
+                $out[$l['code']] = $this->builder()->url($ctx, $state);
+                continue;
+            }
+            $other = clone $ctx;
+            $other->languageId = $lang;
+            if ($indexable && !$indexable($other)) {
+                continue;
+            }
+            // Язык подставляется на все построение: ЧПУ ядра (OC3) и аргумент language (OC4) берут его из config.
+            $code = $config->get('config_language');
+            $config->set('config_language_id', $lang);
+            $config->set('config_language', $l['code']);
+            try {
+                $builder = $this->makeBuilder(new Codec($this->k->facets()->snapshot($lang)), function ($route, $args) use ($url) {
+                    return $url->link($route, $args);
+                });
+                $out[$l['code']] = $builder->url($other, $state);
+            } finally {
+                $config->set('config_language_id', $current);
+                $config->set('config_language', $code);
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * Построитель ссылок для кодека и функции link (у языка — свои).
+     *
+     * @return Builder
+     */
+    private function makeBuilder(Codec $codec, callable $link)
+    {
+        $config = $this->r->get('config');
+        $pages = $this->k->pages();
+        return new Builder($codec, $link, array_replace([
                 'prefix'    => (string)$this->k->settings()->get('url_prefix', 'filter'),
                 'postfix'   => (string)$config->get('config_page_postfix'),
                 'path_mode' => $config->get('config_seo_url') && $this->k->settings()->get('url_mode') !== 'query',
                 'addslash'  => (bool)$config->get('config_seopro_addslash'),
-                'home'      => str_replace('&amp;', '&', $url->link('common/home')),
+                'home'      => str_replace('&amp;', '&', $link('common/home', '')),
                 // Посадочная для состояния: карта раздела грузится один раз на запрос (и кешируется).
                 'landing'   => function (Context $ctx, State $state) use ($pages) {
                     $map = $pages->scopeMap($ctx->storeId, $ctx->languageId, self::scopeType($ctx), $ctx->id);
@@ -230,8 +287,6 @@ class Storefront
                     return isset($map[$hash]) && $map[$hash]['keyword'] !== '' ? $map[$hash] : null;
                 },
             ], $this->builderOptions()));
-        }
-        return $this->builder;
     }
 
     /**
