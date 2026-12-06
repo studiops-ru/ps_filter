@@ -31,7 +31,7 @@ class Settings extends Base
                 'group_by' => 'select:off|model|sku|mpn|upc|ean|jan|isbn',
             ],
             'tab_url' => [
-                'url_mode' => 'select:path|query', 'url_prefix' => 'text', 'seo_min_products' => 'int', 'seo_skip_unnarrowed' => 'bool',
+                'url_mode' => 'select:path|query', 'url_prefix' => 'text', 'seo_min_products' => 'int', 'seo_skip_unnarrowed' => 'bool', 'lang_slugs' => 'bool',
                 'canonical_target' => 'select:category|self', 'canonical_paginated' => 'select:self|first',
             ],
             'tab_speed' => [
