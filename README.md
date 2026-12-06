@@ -21,7 +21,8 @@ catalogs can use the Manticore search server.
 - **Grouping** by model, SKU or another field: sizes of one product are shown as one card.
 - **SEO:** landing pages with friendly URLs, their own title, H1, description and text; SEO templates that create
   landing pages for the combinations you need; other filter URLs are closed from indexing with canonical to the
-  category; a sitemap of landing pages (and a provider for the PS Sitemap module).
+  category; a sitemap of landing pages (and a provider for the PS Sitemap module). On multilingual stores filter
+  URLs use codes in each language with hreflang links between them.
 - **Storefront accessibility:** WCAG 2.2 AA — keyboard control, visible focus, announced results, large touch
   targets on phones.
 - **Styling in the theme:** CSS variables `--psf-*`, classes, `psf:*` events, templates that can be overridden in the
