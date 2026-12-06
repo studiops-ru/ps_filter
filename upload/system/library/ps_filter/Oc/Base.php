@@ -156,7 +156,7 @@ abstract class Base
         $data['header'] = $this->load->controller('common/header');
         $data['column_left'] = $this->load->controller('common/column_left');
         $data['footer'] = $this->load->controller('common/footer');
-        // Строка «PS Filter версия · Поддержка» внизу всех страниц модуля (стандарт модулей студии, набор ps_sites/standard/kit).
+        // Строка «PS Filter версия · Поддержка» внизу всех страниц модуля.
         // Язык набора — до load->view(): строки support_* попадают в шаблоны через событие event/language.
         // Маршрут extension/ps_filter/support одинаков в OC3 и OC4 (раскладка tools/assemble-oc4.sh).
         $this->load->language('extension/ps_filter/support');
