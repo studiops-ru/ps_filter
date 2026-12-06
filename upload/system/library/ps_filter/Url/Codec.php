@@ -25,6 +25,8 @@ class Codec
     private $defs;
     /** @var array code => facet_id */
     private $codes;
+    /** @var array общий код => facet_id, когда у языка свой (прежний адрес — dirty, 301 на адрес языка) */
+    private $oldCodes;
 
     /**
      * @param array $snapshot FacetRepository::snapshot()
@@ -33,6 +35,7 @@ class Codec
     {
         $this->defs = $snapshot['facets'];
         $this->codes = $snapshot['codes'];
+        $this->oldCodes = isset($snapshot['old_codes']) ? $snapshot['old_codes'] : [];
     }
 
     /**
@@ -99,11 +102,19 @@ class Codec
             }
             $code = strtolower(substr($token, 0, $pos));
             $raw = substr($token, $pos + 1);
-            if (!isset($this->codes[$code]) || isset($sel[$this->codes[$code]])) {
+            if (isset($this->codes[$code])) {
+                $fid = $this->codes[$code];
+            } elseif (isset($this->oldCodes[$code])) {
+                $fid = $this->oldCodes[$code];
+                $dirty = true; // общий код вместо кода языка — 301 на адрес языка
+            } else {
                 $dirty = true;
                 continue;
             }
-            $fid = $this->codes[$code];
+            if (isset($sel[$fid])) {
+                $dirty = true;
+                continue;
+            }
             $facet = $this->defs[$fid];
 
             if ((int)$facet['kind'] === FacetRepository::KIND_RANGE) {
@@ -127,6 +138,9 @@ class Codec
                 }
                 if (isset($facet['slugs'][$slug])) {
                     $ids[] = (int)$facet['slugs'][$slug];
+                } elseif (isset($facet['old_slugs'][$slug])) {
+                    $ids[] = (int)$facet['old_slugs'][$slug];
+                    $dirty = true; // общий слаг вместо слага языка — 301 на адрес языка
                 } else {
                     $dirty = true;
                 }
