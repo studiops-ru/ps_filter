@@ -26,9 +26,14 @@ class FacetRepository
     }
 
     /**
-     * Снимок: ['facets' => [facet_id => facet], 'codes' => [code => facet_id]].
-     * Фасет: facet_id, code, source, ref_id, kind, widget, settings, sort_order, name, hint, prefix, suffix,
-     * values => [value_id => [value_id, slug, name, sort_order, pinned, color, image, hidden]], slugs => [slug => value_id].
+     * Снимок: ['facets' => [facet_id => facet], 'codes' => [code => facet_id], 'old_codes' => [code => facet_id]].
+     * Фасет: facet_id, code, base_code, source, ref_id, kind, widget, settings, sort_order, name, hint, prefix, suffix,
+     * values => [value_id => [value_id, slug, base_slug, name, sort_order, pinned, color, image, hidden]],
+     * slugs => [slug => value_id], old_slugs => [slug => value_id].
+     *
+     * code и slug — как в адресе на этом языке: свой код фасета и слаг значения языка (facet_description.slug,
+     * value_description.slug), если заданы, иначе общие (base_code, base_slug), как раньше. old_codes и old_slugs —
+     * общие, когда у языка свои: прежние адреса разбираются и уводят 301 на адрес языка одним шагом.
      *
      * @param int $languageId
      * @return array
@@ -180,6 +185,100 @@ class FacetRepository
     }
 
     /**
+     * Свои коды фасетов и слаги значений в адресе для языков, кроме языка по умолчанию (настройка lang_slugs):
+     * из названия на языке — кириллица транслитом, латиница как есть («Автонаведение: есть» на английском
+     * «GoTo: yes» → goto=yes). Пишется, только если выходит не то же, что общий код или слаг; заданные вручную
+     * (непустые) не трогаются. Код уникален среди фасетов языка (и не занимает общий код другого фасета),
+     * слаг — среди значений фасета на языке; совпадение — с суффиксом -2, -3…
+     *
+     * @return int сколько записано
+     */
+    public function fillLanguageSlugs()
+    {
+        if (!$this->k->settings()->get('lang_slugs', 1)) {
+            return 0;
+        }
+        $db = $this->k->db();
+        $default = $this->k->defaultLanguageId();
+        $F = $this->k->table('facet');
+        $FD = $this->k->table('facet_description');
+        $V = $this->k->table('value');
+        $VD = $this->k->table('value_description');
+        $written = 0;
+        $unique = function ($candidate, array $taken, $max) {
+            $slug = $candidate;
+            for ($n = 2; isset($taken[$slug]); $n++) {
+                $suffix = '-' . $n;
+                $slug = rtrim(substr($candidate, 0, $max - strlen($suffix)), '-') . $suffix;
+            }
+            return $slug;
+        };
+        $languages = array_column($db->query("SELECT DISTINCT language_id FROM `" . $FD . "` WHERE language_id <> " . (int)$default
+            . " UNION SELECT DISTINCT language_id FROM `" . $VD . "` WHERE language_id <> " . (int)$default)->rows, 'language_id');
+
+        foreach ($languages as $lang) {
+            $lang = (int)$lang;
+            // Коды фасетов.
+            $taken = [];
+            $rows = $db->query("SELECT f.facet_id, f.code, COALESCE(fd.name, '') AS name, COALESCE(fd.slug, '') AS slug, fd.facet_id AS has
+                FROM `" . $F . "` f LEFT JOIN `" . $FD . "` fd ON fd.facet_id = f.facet_id AND fd.language_id = " . $lang)->rows;
+            foreach ($rows as $r) {
+                $taken[$r['code']] = true;
+                if ($r['slug'] !== '') {
+                    $taken[$r['slug']] = true;
+                }
+            }
+            foreach ($rows as $r) {
+                if ($r['slug'] !== '' || $r['has'] === null) {
+                    continue;
+                }
+                $candidate = Index\Normalizer::slug($r['name'], 64);
+                if ($candidate === '' || $candidate === $r['code']) {
+                    continue;
+                }
+                $slug = $unique($candidate, $taken, 64);
+                $taken[$slug] = true;
+                $db->query("UPDATE `" . $FD . "` SET slug = '" . $db->escape($slug) . "' WHERE facet_id = " . (int)$r['facet_id'] . " AND language_id = " . $lang);
+                $written++;
+            }
+
+            // Слаги значений — по фасетам.
+            $byFacet = [];
+            foreach ($db->query("SELECT v.value_id, v.facet_id, v.slug AS base, v.alias_of, COALESCE(vd.name, '') AS name, COALESCE(vd.slug, '') AS slug,
+                    vd.value_id AS has
+                FROM `" . $V . "` v LEFT JOIN `" . $VD . "` vd ON vd.value_id = v.value_id AND vd.language_id = " . $lang)->rows as $r) {
+                $byFacet[(int)$r['facet_id']][] = $r;
+            }
+            foreach ($byFacet as $values) {
+                $taken = [];
+                foreach ($values as $r) {
+                    $taken[$r['base']] = true;
+                    if ($r['slug'] !== '') {
+                        $taken[$r['slug']] = true;
+                    }
+                }
+                foreach ($values as $r) {
+                    if ($r['slug'] !== '' || $r['has'] === null || (int)$r['alias_of']) {
+                        continue;
+                    }
+                    $candidate = Index\Normalizer::slug($r['name'], 100);
+                    if ($candidate === '' || $candidate === $r['base']) {
+                        continue;
+                    }
+                    $slug = $unique($candidate, $taken, 100);
+                    $taken[$slug] = true;
+                    $db->query("UPDATE `" . $VD . "` SET slug = '" . $db->escape($slug) . "' WHERE value_id = " . (int)$r['value_id'] . " AND language_id = " . $lang);
+                    $written++;
+                }
+            }
+        }
+        if ($written) {
+            $this->invalidate();
+        }
+        return $written;
+    }
+
+    /**
      * @param int $languageId
      * @return array
      */
@@ -190,8 +289,9 @@ class FacetRepository
         $facets = [];
         $codes = [];
 
+        $oldCodes = [];
         $q = $db->query("SELECT f.*, COALESCE(fd.name, fdd.name, f.code) AS name, COALESCE(fd.hint, '') AS hint,
-                COALESCE(fd.prefix, '') AS prefix, COALESCE(fd.suffix, '') AS suffix
+                COALESCE(fd.prefix, '') AS prefix, COALESCE(fd.suffix, '') AS suffix, COALESCE(fd.slug, '') AS lang_code
             FROM `" . $this->k->table('facet') . "` f
             LEFT JOIN `" . $this->k->table('facet_description') . "` fd ON fd.facet_id = f.facet_id AND fd.language_id = " . $languageId . "
             LEFT JOIN `" . $this->k->table('facet_description') . "` fdd ON fdd.facet_id = f.facet_id AND fdd.language_id = " . $defaultLang . "
@@ -200,9 +300,11 @@ class FacetRepository
         foreach ($q->rows as $row) {
             $settings = json_decode($row['settings'], true);
             $id = (int)$row['facet_id'];
+            $code = $row['lang_code'] !== '' ? $row['lang_code'] : $row['code'];
             $facets[$id] = [
                 'facet_id'   => $id,
-                'code'       => $row['code'],
+                'code'       => $code,
+                'base_code'  => $row['code'],
                 'source'     => $row['source'],
                 'ref_id'     => (int)$row['ref_id'],
                 'kind'       => (int)$row['kind'],
@@ -217,14 +319,20 @@ class FacetRepository
                 'suffix'     => $row['suffix'],
                 'values'     => [],
                 'slugs'      => [],
+                'old_slugs'  => [],
             ];
-            $codes[$row['code']] = $id;
+            $codes[$code] = $id;
+            if ($code !== $row['code']) {
+                $oldCodes[$row['code']] = $id;
+            }
         }
+        // Общий код, совпавший со своим кодом другого фасета на этом языке, уступает своему.
+        $oldCodes = array_diff_key($oldCodes, $codes);
 
         if ($facets) {
             $cap = (bool)$this->k->settings()->get('value_capitalize', 0);
             $q = $db->query("SELECT v.value_id, v.facet_id, v.slug, v.sort_order, v.pinned, v.color, v.image, v.hidden, v.numeric_value, v.products, v.alias_of,
-                    COALESCE(vd.name, vdd.name, v.slug) AS name
+                    COALESCE(vd.name, vdd.name, v.slug) AS name, COALESCE(vd.slug, '') AS lang_slug
                 FROM `" . $this->k->table('value') . "` v
                 LEFT JOIN `" . $this->k->table('value_description') . "` vd ON vd.value_id = v.value_id AND vd.language_id = " . $languageId . "
                 LEFT JOIN `" . $this->k->table('value_description') . "` vdd ON vdd.value_id = v.value_id AND vdd.language_id = " . $defaultLang . "
@@ -241,9 +349,11 @@ class FacetRepository
                     }
                     continue;
                 }
+                $slug = $row['lang_slug'] !== '' ? $row['lang_slug'] : $row['slug'];
                 $facets[$f]['values'][$id] = [
                     'value_id'   => $id,
-                    'slug'       => $row['slug'],
+                    'slug'       => $slug,
+                    'base_slug'  => $row['slug'],
                     'name'       => $cap ? self::capitalize($row['name']) : $row['name'],
                     'sort_order' => (int)$row['sort_order'],
                     'pinned'     => (int)$row['pinned'],
@@ -253,9 +363,14 @@ class FacetRepository
                     'numeric'    => $row['numeric_value'] === null ? null : (float)$row['numeric_value'],
                     'products'   => (int)$row['products'],
                 ];
-                $facets[$f]['slugs'][$row['slug']] = $id;
+                $facets[$f]['slugs'][$slug] = $id;
+                if ($slug !== $row['slug']) {
+                    $facets[$f]['old_slugs'][$row['slug']] = $id;
+                }
             }
             foreach ($facets as &$facet) {
+                // Общий слаг, совпавший со слагом языка другого значения, уступает слагу языка.
+                $facet['old_slugs'] = array_diff_key($facet['old_slugs'], $facet['slugs']);
                 $facet['values'] = $this->sortValues($facet['values'], isset($facet['settings']['value_sort']) ? $facet['settings']['value_sort'] : 'auto');
             }
             unset($facet);
@@ -269,7 +384,9 @@ class FacetRepository
                     }
                     $facet['values'] = Stock::values($facet['settings'], (array)$statuses);
                     $facet['slugs'] = [];
+                    $facet['old_slugs'] = [];
                     foreach ($facet['values'] as $id => $value) {
+                        $facet['values'][$id]['base_slug'] = $value['slug'];
                         $facet['slugs'][$value['slug']] = $id;
                     }
                 }
@@ -277,7 +394,7 @@ class FacetRepository
             unset($facet);
         }
 
-        return ['facets' => $facets, 'codes' => $codes];
+        return ['facets' => $facets, 'codes' => $codes, 'old_codes' => $oldCodes];
     }
 
     /**

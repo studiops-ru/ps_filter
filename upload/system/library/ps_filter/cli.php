@@ -53,11 +53,12 @@ $commands = [
     'layout'    => ['position', 'list'],
     'sold'      => [],
     'regroup'   => [],
+    'slugs'     => [],
 ];
 $common = ['derived', 'backend', 'manticore_host'];
 $usage = "Команды: status, install [--group=N], uninstall, wizard, reindex [--restart], reconcile,\n"
     . "  bench|verify|compare [--category=ID] [--manufacturer=ID] [--subtree] [--n=N], manticore status|rebuild,\n"
-    . "  layout --list | layout --position=column_left|column_right|content_top|content_bottom, sold\n"
+    . "  layout --list | layout --position=column_left|column_right|content_top|content_bottom, sold, slugs\n"
     . "Общие флаги: --derived, --backend=mysql|manticore, --manticore-host=HOST\n";
 if (!isset($commands[$command])) {
     fwrite(STDERR, "ps_filter: неизвестная команда «{$command}»\n" . $usage);
@@ -382,6 +383,15 @@ try {
             $kernel->syncGroups(true);
             $r = $kernel->db()->query("SELECT COUNT(*) AS n, COUNT(DISTINCT grp) AS g FROM `" . $kernel->table('product') . "`")->row;
             $out(sprintf('группировка: %s, товаров %d, групп %d, %.0f мс', $kernel->groupField() ?: 'выключена', $r['n'], $r['g'], (microtime(true) - $t) * 1000));
+            break;
+
+        case 'slugs':
+            // Свои коды фасетов и слаги значений для языков, кроме основного (пустые — из названий, заданные не трогаются).
+            $t = microtime(true);
+            $n = $kernel->facets()->fillLanguageSlugs();
+            $r = $kernel->db()->query("SELECT (SELECT COUNT(*) FROM `" . $kernel->table('facet_description') . "` WHERE slug <> '') AS f,
+                (SELECT COUNT(*) FROM `" . $kernel->table('value_description') . "` WHERE slug <> '') AS v")->row;
+            $out(sprintf('слаги языков: записано %d, всего кодов фасетов %d, слагов значений %d, %.0f мс', $n, $r['f'], $r['v'], (microtime(true) - $t) * 1000));
             break;
 
         case 'sold':

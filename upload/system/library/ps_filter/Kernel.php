@@ -11,7 +11,7 @@ namespace PsFilter;
 class Kernel
 {
     /** Версия кода модуля. Версия схемы БД — Schema::DB_VERSION. */
-    const VERSION = '1.1.2';
+    const VERSION = '1.2.3';
 
     /**
      * Стык с ps_search (Storefront::searchSeam): поиск отдает найденное и порядок релевантности.
@@ -339,6 +339,9 @@ class Kernel
             $r->fragment = false; // запрос пришел от JS за фрагментами
             $r->landing = null;   // посадочная страница (PageRepository)
             $r->seo = null;       // SEO-решение страницы (Seo\Resolver), считается один раз
+            $r->alternates = null; // адреса выбора на всех языках (hreflang), считаются один раз
+            $r->earlyStyle = '';  // правило «панель скрыта до шторки» для <head> (Panel::early → Events::headerAfter)
+            $r->headerDone = false; // шапка страницы уже выведена (view/common/header/after)
             $r->products = [];    // OC4: товары страницы для модели модуля (подмена getProducts)
             $r->total = 0;        // OC4: число товаров для модели модуля (подмена getTotalProducts)
             $r->sort = null;      // [ключ, направление] — сортировка, которой отдана выдача (psf_sort/psf_order в шаблоне)

@@ -11,7 +11,7 @@ namespace PsFilter;
 class Schema
 {
     /** Версия схемы. Меняется вместе с миграцией в migrate(). */
-    const DB_VERSION = 14;
+    const DB_VERSION = 15;
 
     /** Код событий в oc_event и префикс прав. */
     const CODE = 'ps_filter';
@@ -64,6 +64,7 @@ class Schema
                 `hint` VARCHAR(255) NOT NULL DEFAULT '',
                 `prefix` VARCHAR(32) NOT NULL DEFAULT '',
                 `suffix` VARCHAR(32) NOT NULL DEFAULT '',
+                `slug` VARCHAR(64) NOT NULL DEFAULT '',
                 PRIMARY KEY (`facet_id`, `language_id`)",
 
             'facet_to_category' => "
@@ -106,6 +107,7 @@ class Schema
                 `value_id` INT UNSIGNED NOT NULL,
                 `language_id` INT UNSIGNED NOT NULL,
                 `name` VARCHAR(255) NOT NULL,
+                `slug` VARCHAR(100) NOT NULL DEFAULT '',
                 PRIMARY KEY (`value_id`, `language_id`)",
 
             'index' => "
@@ -530,6 +532,13 @@ class Schema
     public function migrate()
     {
         $report = [];
+        // v15: свой код фасета и слаг значения в адресе для языка (пусто — общий code / slug, как раньше).
+        if ($this->addColumn('facet_description', 'slug', "VARCHAR(64) NOT NULL DEFAULT '' AFTER `suffix`")) {
+            $report[] = 'миграция v15: ps_filter_facet_description.slug';
+        }
+        if ($this->addColumn('value_description', 'slug', "VARCHAR(100) NOT NULL DEFAULT '' AFTER `name`")) {
+            $report[] = 'миграция v15: ps_filter_value_description.slug';
+        }
         // v2: ключ сортировки по названию — листинг без JOIN product_description.
         if ($this->addColumn('product', 'name_sort', "VARCHAR(64) NOT NULL DEFAULT '' AFTER `sort_order`")) {
             $report[] = 'миграция v2: ps_filter_product.name_sort (нужна переиндексация)';
